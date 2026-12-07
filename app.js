@@ -45,7 +45,7 @@
     { id: 'first_sp',      name: '特别入手',   desc: '首次获得 SP 特别卡',   icon: 'P',  target: 1,          reward: 1200, value: function () { return hasRarity('SP') ? 1 : 0; } },
     { id: 'first_ssp',     name: '传说之证',   desc: '首次获得 SSP 超特别卡', icon: 'X', target: 1,          reward: 2000, value: function () { return hasRarity('SSP') ? 1 : 0; } },
     { id: 'first_pr',      name: '宣传奇遇',   desc: '首次获得 PR 宣传卡',   icon: 'R',  target: 1,          reward: 300,  value: function () { return hasRarity('PR') ? 1 : 0; } },
-    { id: 'dust_10000',    name: '乙太积累',   desc: '累计获得 10000 星尘',  icon: 'D',  target: 10000,      reward: 500,  value: function (s) { return s.totalDustEarned; } },
+    { id: 'dust_10000',    name: '以太积累',   desc: '累计获得 10000 以太',  icon: 'D',  target: 10000,      reward: 500,  value: function (s) { return s.totalDustEarned; } },
     { id: 'dismantle_100', name: '分解达人',   desc: '累计分解 100 张重复卡', icon: 'T', target: 100,        reward: 300,  value: function (s) { return s.disassembled; } }
   ];
 
@@ -98,6 +98,11 @@
     };
   }
 
+  function safeNonNegInt(value, fallback) {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -105,14 +110,37 @@
       const parsed = JSON.parse(raw);
       if (!parsed || (parsed.version !== 1 && parsed.version !== 2)) return initialState();
       const base = initialState();
-      base.totalDraws = parsed.totalDraws || 0;
-      base.dust = parsed.dust || 0;
-      base.collection = parsed.collection || {};
-      base.history = Array.isArray(parsed.history) ? parsed.history : [];
-      base.totalDustEarned = parsed.totalDustEarned || 0;
-      base.disassembled = parsed.disassembled || 0;
+      base.totalDraws = safeNonNegInt(parsed.totalDraws, 0);
+      base.dust = safeNonNegInt(parsed.dust, 0);
+      base.collection = {};
+      if (parsed.collection && typeof parsed.collection === 'object') {
+        Object.keys(parsed.collection).forEach(function (id) {
+          const rec = parsed.collection[id];
+          if (!CARD_MAP.has(id) || !rec || typeof rec !== 'object') return;
+          base.collection[id] = {
+            count: Math.max(1, safeNonNegInt(rec.count, 1)),
+            firstSeed: safeNonNegInt(rec.firstSeed, 0),
+            last: safeNonNegInt(rec.last, 0)
+          };
+        });
+      }
+      base.history = Array.isArray(parsed.history)
+        ? parsed.history.filter(function (r) {
+            return r && typeof r === 'object' && CARD_MAP.has(r.id);
+          }).map(function (r) {
+            return {
+              t: safeNonNegInt(r.t, 0),
+              id: r.id,
+              rarity: RARITY[r.rarity] ? r.rarity : CARD_MAP.get(r.id).rarity,
+              seed: safeNonNegInt(r.seed, 0),
+              source: ['draw', 'shop', 'import'].indexOf(r.source) >= 0 ? r.source : 'draw'
+            };
+          })
+        : [];
+      base.totalDustEarned = safeNonNegInt(parsed.totalDustEarned, 0);
+      base.disassembled = safeNonNegInt(parsed.disassembled, 0);
       base.soundEnabled = parsed.soundEnabled !== false;
-      base.achievements = parsed.achievements || {};
+      base.achievements = parsed.achievements && typeof parsed.achievements === 'object' ? parsed.achievements : {};
       return base;
     } catch (e) {
       return initialState();
@@ -479,7 +507,7 @@
     document.getElementById('stat-owned').textContent = owned;
     document.getElementById('stat-dust').textContent = state.dust;
     document.getElementById('dupe-summary').textContent = dupeCount
-      ? '可分解 ' + dupeCount + ' 张重复卡，预计 +' + dupeDust + ' 星尘'
+      ? '可分解 ' + dupeCount + ' 张重复卡，预计 +' + dupeDust + ' 以太'
       : '暂无重复卡';
     document.getElementById('collection-summary').textContent = '已收录 ' + owned + ' / ' + CARDS.length + ' 种卡片';
     const percent = CARDS.length ? (owned / CARDS.length * 100) : 0;
@@ -523,7 +551,7 @@
         '</div>' +
         '<span class="coll-name">' + esc(c.name) + '</span>' +
         '<span class="coll-rarity">' + meta.label + ' · ' + esc(c.set) + '</span>' +
-        '<span class="coll-count">×' + rec.count + '</span>' +
+        '<span class="coll-count">×' + esc(rec.count) + '</span>' +
         dustBtn +
       '</div>';
     }).join('');
@@ -546,13 +574,13 @@
       const time = new Date(r.t).toLocaleString('zh-CN', { hour12: false });
       return '<tr>' +
         '<td>' + esc(time) + '</td>' +
-        '<td>' + (sourceLabel[r.source] || r.source || '—') + '</td>' +
+        '<td>' + esc(sourceLabel[r.source] || r.source || '—') + '</td>' +
         '<td>' + esc(card.id) + '</td>' +
         '<td>' + esc(card.name) + '</td>' +
         '<td><span class="history-rarity" style="--rarity:' + meta.color + '">' + meta.label + '</span></td>' +
         '<td>' + esc(card.craft) + '</td>' +
-        '<td class="seed">' + String(r.seed).slice(-8) + '</td>' +
-        '<td><button class="btn small" data-view="' + esc(r.id) + '|' + r.seed + '">查看</button></td>' +
+        '<td class="seed">' + esc(String(r.seed).slice(-8)) + '</td>' +
+        '<td><button class="btn small" data-view="' + esc(r.id) + '|' + esc(r.seed) + '">查看</button></td>' +
       '</tr>';
     }).join('') || '<tr><td colspan="8" class="empty-row">暂无记录</td></tr>';
 
@@ -573,7 +601,7 @@
     if (unlocked.length) {
       saveState();
       const gain = unlocked.reduce(function (sum, a) { return sum + a.reward; }, 0);
-      toast('成就达成：' + unlocked[0].name + (unlocked.length > 1 ? ' 等 ' + unlocked.length + ' 项' : '') + '，+' + gain + ' 星尘');
+      toast('成就达成：' + unlocked[0].name + (unlocked.length > 1 ? ' 等 ' + unlocked.length + ' 项' : '') + '，+' + gain + ' 以太');
     }
     return unlocked;
   }
@@ -616,7 +644,7 @@
     saveState();
     const unlocked = checkAchievements();
     renderAll();
-    if (!unlocked.length) toast('分解 ' + extra + ' 张重复卡，获得 ' + gain + ' 星尘');
+    if (!unlocked.length) toast('分解 ' + extra + ' 张重复卡，获得 ' + gain + ' 以太');
   }
 
   function disassembleAll() {
@@ -642,7 +670,7 @@
     saveState();
     const unlocked = checkAchievements();
     renderAll();
-    if (!unlocked.length) toast('分解 ' + count + ' 张重复卡，获得 ' + gain + ' 星尘');
+    if (!unlocked.length) toast('分解 ' + count + ' 张重复卡，获得 ' + gain + ' 以太');
   }
 
   function redeemCard(rarity) {
@@ -666,7 +694,7 @@
     const item = SHOP_ITEMS.find(function (i) { return i.id === itemId; });
     if (!item) return;
     if (state.dust < item.cost) {
-      toast('星尘不足');
+      toast('以太不足');
       return;
     }
     state.dust -= item.cost;
@@ -704,7 +732,7 @@
         '<div class="shop-icon">' + item.icon + '</div>' +
         '<div class="shop-name">' + item.name + '</div>' +
         '<div class="shop-desc">' + item.desc + '</div>' +
-        '<button class="btn small" data-redeem="' + item.id + '"' + (can ? '' : ' disabled') + '>' + item.cost + ' 星尘</button>' +
+        '<button class="btn small" data-redeem="' + item.id + '"' + (can ? '' : ' disabled') + '>' + item.cost + ' 以太</button>' +
       '</div>';
     }).join('');
   }
@@ -812,7 +840,7 @@
     });
 
     document.getElementById('history-clear').addEventListener('click', function () {
-      if (!confirm('确定要清空所有抽卡记录吗？图鉴和星尘不会受影响。')) return;
+      if (!confirm('确定要清空所有抽卡记录吗？图鉴和以太不会受影响。')) return;
       state.history = [];
       saveState();
       renderHistory();
