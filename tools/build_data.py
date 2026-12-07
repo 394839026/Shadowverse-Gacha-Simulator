@@ -2,8 +2,8 @@ import csv
 import json
 import os
 
-SRC = r'F:/瑶光的房间/卡表/sve-cn.csv'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.environ.get('SVE_CSV', os.path.join(ROOT, 'sve-cn.csv'))
 OUT = os.path.join(ROOT, 'data.js')
 FIXES = os.path.join(ROOT, 'tools', 'image_fixes.json')
 
